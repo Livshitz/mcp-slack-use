@@ -49,6 +49,17 @@ export interface SlackRawEvent {
   files?: { id?: string; url_private?: string; mimetype?: string; name?: string; size?: number }[];
 }
 
+/** Subtypes that are a person writing something new. Every other subtype is a notice about an
+ *  existing message (message_changed, message_deleted, message_replied, channel_join, bot_message…):
+ *  it carries a fresh ts, so the ts dedupe can't catch it, and answering it re-runs the thread. */
+const USER_MESSAGE_SUBTYPES = new Set(['file_share', 'thread_broadcast']);
+
+/** True when the event is a new message a person wrote (plain, a file upload, or a reply also sent to the channel). */
+export function isUserMessageEvent(ev: Pick<SlackRawEvent, 'subtype' | 'user'>): boolean {
+  if (ev.subtype && !USER_MESSAGE_SUBTYPES.has(ev.subtype)) return false;
+  return !!ev.user;
+}
+
 /** Normalized inbound message handed to the host. `threadTs` is the resolved REPLY coordinate
  *  (for a top-level DM it is the message ts, so replies thread under it); `rawThreadTs` is the
  *  literal event.thread_ts (present only for actual thread replies). */
@@ -184,6 +195,7 @@ export function registerSlackIngress(app: AppLike, opts: SlackIngressOptions): v
   }
 
   // ── Per-thread FIFO queue ──────────────────────────────────────────────────
+  // seenEvents spans Slack's retry horizon (3 retries over ~5 min), not just a burst.
   const threadQueues = new Map<string, Promise<void>>();
   const seenEvents = new Set<string>();
 
@@ -228,10 +240,10 @@ export function registerSlackIngress(app: AppLike, opts: SlackIngressOptions): v
 
     const ev = body.event as SlackRawEvent;
     const auths = (body.authorizations || []).map((a: any) => `${a.is_bot ? 'bot' : 'user'}:${a.user_id}`).join(',');
-    console.log(`[mcp-slack-use] Event: type=${ev.type} channel=${ev.channel} channel_type=${ev.channel_type} user=${ev.user} bot_id=${ev.bot_id || '-'} auths=[${auths}]`);
+    console.log(`[mcp-slack-use] Event: type=${ev.type} subtype=${ev.subtype || '-'} channel=${ev.channel} channel_type=${ev.channel_type} user=${ev.user} ts=${ev.ts} bot_id=${ev.bot_id || '-'} auths=[${auths}]`);
 
-    // Hard protocol skips: bot echoes / the app's own posts.
-    if (ev.subtype === 'bot_message') return;
+    // Hard protocol skips: notices (edits, deletes, joins, bot posts) and the app's own posts.
+    if (!isUserMessageEvent(ev)) return;
     if (ev.bot_id) {
       if (!ownBotId || ev.bot_id === ownBotId) return;
       if (ev.user === botUid || (agentUid && ev.user === agentUid)) return;
@@ -277,7 +289,7 @@ export function registerSlackIngress(app: AppLike, opts: SlackIngressOptions): v
     const dedupeKey = `${ev.channel}:${ev.ts}`;
     if (seenEvents.has(dedupeKey)) return;
     seenEvents.add(dedupeKey);
-    setTimeout(() => seenEvents.delete(dedupeKey), 60_000);
+    setTimeout(() => seenEvents.delete(dedupeKey), 10 * 60_000).unref?.();
 
     // DM dual-subscription: bot + user subs can fire for the same DM. Determine identity by who
     // the DM belongs to (cached). Drop DMs unrelated to either identity.
