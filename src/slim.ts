@@ -18,6 +18,15 @@ export function slimChannels(data: {
   };
 }
 
+/** What a message says, closed boxes included. Its `text` is clipped by Slack's size limit when it has boxes. */
+export function messageText(m: { text?: unknown; blocks?: unknown }): string {
+  const blocks = Array.isArray(m.blocks) ? (m.blocks as any[]) : [];
+  if (!blocks.some((b) => b?.type === 'container')) return (m.text as string) ?? '';
+  return blocks.flatMap((b) => b.type === 'container'
+    ? [`*${b.title?.text ?? ''}*`, ...(b.child_blocks ?? []).map((c: any) => c.text?.text)]
+    : [b.text?.text]).filter(Boolean).join('\n\n');
+}
+
 export function slimHistory(data: {
   ok: boolean;
   messages?: Record<string, unknown>[];
@@ -29,7 +38,7 @@ export function slimHistory(data: {
     messages: (data.messages ?? []).map((m) => ({
       ts: m.ts,
       user: m.user,
-      text: m.text,
+      text: messageText(m),
       subtype: m.subtype,
       thread_ts: m.thread_ts,
       type: m.type,

@@ -4,6 +4,7 @@
  * Note: startStream only works with bot tokens — user tokens get not_allowed_token_type.
  */
 import { slackApi, requireToken, optionalUserToken } from './slack-api.ts';
+import { boxedReply, plainReply, sendReply, type SlackReply } from './reply.ts';
 
 let cachedAuthInfo: { teamId: string; botUserId: string } | null = null;
 
@@ -26,6 +27,10 @@ export interface SlackStreamerOptions {
   flushThreshold?: number;
   /** Show a transient inline marker for each tool the agent calls, streamed in-band. Default on. */
   toolMarkers?: boolean;
+  /** Finish with the answer visible and details/working notes in closed boxes (see reply.ts). Default off. */
+  boxes?: boolean;
+  /** false = post once at the end, for a turn that is already over. Default: live inside a thread. */
+  live?: boolean;
 }
 
 export class SlackStreamer {
@@ -40,7 +45,11 @@ export class SlackStreamer {
   private flushThreshold: number;
 
   private buffer = '';
-  private fullText = '';
+  /** The turn's text, split at each tool call. */
+  private pieces: string[] = [''];
+  private tools: string[] = [];
+  /** Host lines that are not the agent's words (step limit, error). */
+  private notices = '';
   private timer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
   private aborted = false;
@@ -48,6 +57,7 @@ export class SlackStreamer {
   private flushChain: Promise<void> = Promise.resolve();
   private afterTool = false;
   private toolMarkers: boolean;
+  private boxes: boolean;
 
   public ts: string | null = null;
   public readonly flat: boolean;
@@ -65,7 +75,8 @@ export class SlackStreamer {
     this.flushInterval = options.flushInterval ?? 300;
     this.flushThreshold = options.flushThreshold ?? 30;
     this.toolMarkers = options.toolMarkers ?? true;
-    this.flat = !options.threadTs;
+    this.boxes = options.boxes ?? false;
+    this.flat = !options.threadTs || options.live === false;
   }
 
   feed(ev: { type: string; text?: string; tool?: string }): void {
@@ -74,24 +85,17 @@ export class SlackStreamer {
     if (ev.type === 'text_delta' && ev.text) {
       if (this.afterTool) {
         this.buffer += '\n';
-        this.fullText += '\n';
         this.afterTool = false;
       }
-      this.buffer += ev.text;
-      this.fullText += ev.text;
-      if (this.flat) return;
-
-      if (!this.started) {
-        this.started = true;
-        this.startPromise = this._start();
-      }
-      if (this.buffer.length >= this.flushThreshold) {
-        this._enqueueFlush();
-      } else {
-        this._scheduleTimer();
-      }
+      this.pieces[this.pieces.length - 1] += ev.text;
+      this._stream(ev.text);
+    } else if (ev.type === 'notice' && ev.text) {
+      this.notices += ev.text;
+      this._stream(ev.text);
     } else if (ev.type === 'tool_use' && ev.tool) {
       this.afterTool = true;
+      this.pieces.push('');
+      this.tools.push(ev.tool);
       if (this.flat) return;
       this._enqueueFlush();
       this._enqueueToolUpdate(ev.tool);
@@ -102,22 +106,17 @@ export class SlackStreamer {
     if (this.aborted) return null;
     this._clearTimer();
 
-    const resolvedText = this.finalTransform
-      ? await this.finalTransform(this.fullText)
-      : this.fullText;
-    const finalMrkdwn = this.transform(resolvedText);
+    const turn = { pieces: this.pieces, tools: this.tools, notices: this.notices };
+    const render = async (md: string) => this.transform(this.finalTransform ? await this.finalTransform(md) : md);
+    const reply: SlackReply = this.boxes ? await boxedReply(turn, render) : { text: await render(plainReply(turn)) };
 
-    if (!finalMrkdwn.trim()) return null;
+    if (!reply.text.trim()) return null;
 
-    if (this.flat) {
-      return this._postMessage(finalMrkdwn);
-    }
+    if (this.flat) return this._post(reply);
 
     if (this.startPromise) await this.startPromise;
 
-    if (!this.ts) {
-      return this._postMessage(finalMrkdwn);
-    }
+    if (!this.ts) return this._post(reply);
 
     // Flush remaining buffer and wait for all sends to complete
     this._flushRemaining();
@@ -132,15 +131,8 @@ export class SlackStreamer {
       console.error('[slack-streamer] stopStream failed:', (stopRes as any).error);
     }
 
-    // Then update the message with the final transformed text
-    const updateRes = await slackApi<{ ok: boolean }>(this.postToken, 'chat.update', {
-      channel: this.channel,
-      ts: this.ts,
-      text: finalMrkdwn,
-    });
-    if (!updateRes.ok) {
-      console.error('[slack-streamer] chat.update failed:', (updateRes as any).error);
-    }
+    // Then replace the message with the finished reply. If that fails, the streamed text stays: nothing is lost.
+    await sendReply(this.postToken, { channel: this.channel, ts: this.ts }, reply);
     return this.ts;
   }
 
@@ -157,6 +149,18 @@ export class SlackStreamer {
   }
 
   // ── Private ──────────────────────────────────────────────────────────────
+
+  /** Show text live. The final message is built separately, in finish(). */
+  private _stream(text: string): void {
+    this.buffer += text;
+    if (this.flat) return;
+    if (!this.started) {
+      this.started = true;
+      this.startPromise = this._start();
+    }
+    if (this.buffer.length >= this.flushThreshold) this._enqueueFlush();
+    else this._scheduleTimer();
+  }
 
   private async _start(): Promise<void> {
     const auth = await getAuthInfo(this.botToken);
@@ -236,16 +240,8 @@ export class SlackStreamer {
     if (!res.ok) console.error('[slack-streamer] tool marker failed:', (res as any).error);
   }
 
-  private async _postMessage(text: string): Promise<string | null> {
-    const payload: Record<string, unknown> = { channel: this.channel, text };
-    if (this.threadTs) payload.thread_ts = this.threadTs;
-    const res = await slackApi<{ ts?: string }>(this.postToken, 'chat.postMessage', payload);
-    if (!res.ok) {
-      console.error('[slack-streamer] postMessage fallback failed:', (res as any).error);
-      return null;
-    }
-    this.ts = (res as any).ts ?? null;
-    return this.ts;
+  private async _post(reply: SlackReply): Promise<string | null> {
+    return (this.ts = await sendReply(this.postToken, { channel: this.channel, threadTs: this.threadTs }, reply));
   }
 
   private _clearTimer(): void {

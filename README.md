@@ -11,13 +11,17 @@ MCP server for the Slack API — channels, messages, search, DMs, and reactions.
     (`getBotUserId` / `getBotId` / `getAgentUserId`). Re-exports `buildPollBlocks` and the file
     helpers from `slack-api.ts`. Contact/mention resolution stays in the host.
   - `src/ingress.ts` — inbound Slack protocol: `registerSlackIngress(app, { onMessage,
-    onInteraction, shouldRespond?, onReplied?, finalTransform? })` owning
+    onInteraction, shouldRespond?, onReplied?, finalTransform?, boxes? })` owning
     `/api/slack/events` + `/api/slack/interactivity`, rawBody + HMAC verify, url_verification,
     bot-echo skip, dedupe, DM identity → `useUserToken`, file hydrate, per-thread FIFO queue,
     hourglass reaction lifecycle, and SlackStreamer wiring. `onMessage` returns
     `AsyncIterable<AgentEvent>` (`text_delta` / `tool_use` / `tool_result` / `done` / `error`);
     the package pipes it through its own `SlackStreamer`. Also exports `pipeAgentReply` (reuse
     the streamer wiring from a host recovery path) and `mdToMrkdwn`.
+  - `src/reply.ts` — the finished reply when `boxes: true` (default off): the short answer stays visible,
+    details go in a closed "Full analysis" box and working notes + tool names in a closed "How I checked"
+    box. The agent marks the parts with **Full analysis** / **Short answer** headings. Yield
+    `{ type: 'notice', text }` for host lines (step limit, error) that must stay visible.
 
 ## Usage
 

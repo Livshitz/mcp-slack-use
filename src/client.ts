@@ -9,6 +9,7 @@
  *
  * Additive: does NOT modify the outbound MCP tool contract (app.ts/routes-dm.ts). New file.
  */
+import { messageText } from './slim.ts';
 import { slackApi, requireToken, optionalUserToken, downloadFileBuffer } from './slack-api.ts';
 
 export {
@@ -37,19 +38,21 @@ export async function postMessage(channel: string, text: string, threadTs?: stri
   return data.ok ? data.ts : null;
 }
 
+const withFullText = (messages: any[] = []) => messages.map((m) => ({ ...m, text: messageText(m) }));
+
 export async function getMessage(channel: string, ts: string, useUserToken?: boolean): Promise<string | null> {
   const data = await slackPost('conversations.replies', { channel, ts, limit: 1, inclusive: true }, useUserToken);
-  return data.ok ? data.messages?.[0]?.text ?? null : null;
+  return data.ok && data.messages?.[0] ? messageText(data.messages[0]) : null;
 }
 
 export async function getThreadMessages(channel: string, ts: string, useUserToken?: boolean): Promise<{ ts?: string; user?: string; bot_id?: string; text: string }[]> {
   const data = await slackPost('conversations.replies', { channel, ts, limit: 50, inclusive: true }, useUserToken);
-  return data.ok ? (data.messages ?? []) : [];
+  return data.ok ? withFullText(data.messages) : [];
 }
 
 export async function getChannelHistory(channel: string, limit = 20, useUserToken?: boolean): Promise<{ user?: string; bot_id?: string; text: string }[]> {
   const data = await slackPost('conversations.history', { channel, limit }, useUserToken);
-  return data.ok ? (data.messages ?? []).reverse() : [];
+  return data.ok ? withFullText(data.messages).reverse() : [];
 }
 
 // ── Reactions (user-token first with bot-token fallback) ─────────────────────

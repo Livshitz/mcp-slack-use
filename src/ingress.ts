@@ -25,10 +25,12 @@ interface ReqLike { headers: Record<string, unknown>; body: any; }
 interface ResLike { status(code: number): ResLike; send(body?: unknown): unknown; json(body: unknown): unknown; }
 interface AppLike { post(path: string, handler: (req: ReqLike, res: ResLike) => void | Promise<void>): void; }
 
-/** One event yielded by a host turn. Only text_delta/tool_use drive the Slack stream; the rest
+/** One event yielded by a host turn. Only text_delta/notice/tool_use drive the Slack stream; the rest
  *  are pass-through so the host can key its own side effects. Mirror of the host's stream shape. */
 export type AgentEvent =
   | { type: 'text_delta'; text: string }
+  /** A line from the host, not the agent (step limit, error): always shown, never taken for its answer. */
+  | { type: 'notice'; text: string }
   | { type: 'tool_use'; tool: string; toolUseId?: string; input?: unknown }
   | { type: 'tool_result'; toolUseId?: string; output?: string }
   | { type: 'tool_result_image'; dataUrl?: string }
@@ -99,6 +101,8 @@ export interface SlackIngressOptions {
   finalTransform?(text: string): Promise<string>;
   /** Markdown → Slack mrkdwn. Defaults to the package's mdToMrkdwn. */
   transform?(text: string): string;
+  /** Finished replies: answer visible, details and working notes in closed boxes (see reply.ts). Default off. */
+  boxes?: boolean;
   /** Called once identity ids are resolved at registration. */
   onReady?(ids: { botUserId: string | null; agentUserId: string | null; ownBotId: string | null }): void;
   eventsPath?: string;
@@ -128,7 +132,7 @@ export function mdToMrkdwn(md: string): string {
  * importing SlackStreamer itself.
  */
 export async function pipeAgentReply(
-  opts: { channel: string; threadTs?: string; recipientUserId?: string; useUserToken?: boolean; transform?: (t: string) => string; finalTransform?: (t: string) => Promise<string> },
+  opts: { channel: string; threadTs?: string; recipientUserId?: string; useUserToken?: boolean; transform?: (t: string) => string; finalTransform?: (t: string) => Promise<string>; boxes?: boolean; live?: boolean },
   iter: AsyncIterable<AgentEvent>,
 ): Promise<string | null> {
   const streamer = new SlackStreamer({
@@ -138,10 +142,12 @@ export async function pipeAgentReply(
     useUserToken: opts.useUserToken,
     transform: opts.transform ?? mdToMrkdwn,
     finalTransform: opts.finalTransform,
+    boxes: opts.boxes,
+    live: opts.live,
   });
   try {
     for await (const ev of iter) {
-      if (ev.type === 'text_delta' && typeof (ev as any).text === 'string') streamer.feed(ev as any);
+      if ((ev.type === 'text_delta' || ev.type === 'notice') && typeof (ev as any).text === 'string') streamer.feed(ev as any);
       else if (ev.type === 'tool_use' && (ev as any).tool) streamer.feed(ev as any);
     }
   } catch (err) {
@@ -218,7 +224,7 @@ export function registerSlackIngress(app: AppLike, opts: SlackIngressOptions): v
       const iter = await opts.onMessage(msg);
       if (!iter) return;
       const replyTs = await pipeAgentReply(
-        { channel: msg.channel, threadTs: msg.threadTs, recipientUserId: msg.user, useUserToken: msg.useUserToken, transform, finalTransform: opts.finalTransform },
+        { channel: msg.channel, threadTs: msg.threadTs, recipientUserId: msg.user, useUserToken: msg.useUserToken, transform, finalTransform: opts.finalTransform, boxes: opts.boxes },
         iter,
       );
       await opts.onReplied?.(msg, replyTs);
