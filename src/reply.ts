@@ -1,6 +1,6 @@
 /**
  * What a finished agent turn looks like in Slack: the short answer always visible at the bottom, the long
- * details in a closed "Full analysis" box, the working notes and tools used in a closed "How I checked" box.
+ * details in a closed "Full analysis" box, the working notes and tools used in a closed "Steps" box.
  *
  * The agent marks the two parts itself, each mark alone on its line (they read as plain headings while the
  * reply streams, and anywhere the boxes are not drawn):
@@ -16,7 +16,7 @@ import { slackApi } from './slack-api.ts';
 
 export const DETAILS_TITLE = 'Full analysis';
 export const ANSWER_TITLE = 'Short answer';
-export const NOTES_TITLE = 'How I checked';
+export const NOTES_TITLE = 'Steps';
 
 /** Slack's limits: 3000 characters per section text, 10 blocks per container. */
 const SECTION_MAX = 2900;

@@ -19,7 +19,7 @@ MCP server for the Slack API — channels, messages, search, DMs, and reactions.
     the package pipes it through its own `SlackStreamer`. Also exports `pipeAgentReply` (reuse
     the streamer wiring from a host recovery path) and `mdToMrkdwn`.
   - `src/reply.ts` — the finished reply when `boxes: true` (default off): the short answer stays visible,
-    details go in a closed "Full analysis" box and working notes + tool names in a closed "How I checked"
+    details go in a closed "Full analysis" box and working notes + tool names in a closed "Steps"
     box. The agent marks the parts with **Full analysis** / **Short answer** headings. Yield
     `{ type: 'notice', text }` for host lines (step limit, error) that must stay visible.
 

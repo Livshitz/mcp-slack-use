@@ -47,11 +47,11 @@ const rota = 'Updated rotation with all 8 rooms. ' + 'Sun Gaslighting, Mon Eggsh
 describe('a finished reply with boxes on', () => {
   test('details box, notes box, then the visible short answer; notes were live while it worked', async () => {
     await reply([say("I'll check the scripts first."), tool('mcp__mcp-mixpanel__get_events'), say('Quick status: '), say('pulling November.'), tool('mcp__mcp-mixpanel__get_events'), tool('mcp__stripe__get_charges'), say(MARKED)]);
-    expect(final.blocks!.map((b) => b.title?.text ?? b.type)).toEqual(['Full analysis', 'How I checked', 'section']);
+    expect(final.blocks!.map((b) => b.title?.text ?? b.type)).toEqual(['Full analysis', 'Steps', 'section']);
     expect(final.blocks!.filter((b) => b.type === 'container').every((b) => b.is_collapsible && b.default_collapsed)).toBe(true);
     expect(visible()).toBe('Fix the pay sheet first.\nNext step: watch 5 recordings.');
     expect(box('Full analysis')).toBe('Grief: 411 of 848 signed in.');
-    expect(box('How I checked')).toBe("• I'll check the scripts first.\n• Quick status: pulling November.\n_Tools: Mixpanel x2, Stripe x1_");
+    expect(box('Steps')).toBe("• I'll check the scripts first.\n• Quick status: pulling November.\n_Tools: Mixpanel x2, Stripe x1_");
     expect(live).toContain("I'll check the scripts first.");
     expect(JSON.stringify(final)).not.toContain('member@example.com');
     // Notifications and search read `text`: the answer leads, everything is in it.
@@ -67,7 +67,7 @@ describe('a finished reply with boxes on', () => {
     await reply([say('Checking.'), tool(), say(rota)]);
     expect(visible()).toBe(rota.trim());
     expect(box('Full analysis')).toBe('');
-    expect(box('How I checked')).toContain('Checking.');
+    expect(box('Steps')).toContain('Checking.');
   });
 
   test('an answer followed by one more tool stays visible, marked or not', async () => {
