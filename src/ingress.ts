@@ -95,6 +95,9 @@ export interface SlackIngressOptions {
   onInteraction(payload: any): void | Promise<void>;
   /** Host semantic gate (agent-channel rules, known/owned threads). Default: respond. */
   shouldRespond?(msg: IngressMessage): boolean | Promise<boolean>;
+  /** The message will be answered. Called once per message, before it waits for its turn in the thread: Slack was told "received"
+   *  and does not send it again, so a host that must not lose it writes it down here. */
+  onAccepted?(msg: IngressMessage): void;
   /** Post-reply bookkeeping once the streamed reply's ts is known. */
   onReplied?(msg: IngressMessage, replyTs: string | null): void | Promise<void>;
   /** Applied to the final streamed text (e.g. resolve @mentions). Host-owned. */
@@ -211,6 +214,7 @@ export function registerSlackIngress(app: AppLike, opts: SlackIngressOptions): v
   }
 
   function enqueue(msg: IngressMessage) {
+    try { opts.onAccepted?.(msg); } catch (err: any) { console.error('[mcp-slack-use] onAccepted failed, answering all the same:', err?.message || err); }
     const key = threadQueueKey(msg);
     const prev = threadQueues.get(key) || Promise.resolve();
     const next = prev.then(() => runTurn(msg)).catch(err => console.error('[mcp-slack-use] ingress turn error:', err));
